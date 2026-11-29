@@ -3002,8 +3002,8 @@ function showDidYouMean(kind, items) {
         }
 
         function speakDefinitionText(btnElement) {
-            const def = document.getElementById("dict-definition").textContent;
-            speakText(def, state.currentDictLang, btnElement);
+            const defNode = document.getElementById("dict-definition");
+            speakText(defNode.textContent, defNode.dataset.speakLang || state.currentDictLang, btnElement);
         }
 
         function speakIdiomPhrase(btnElement) {
@@ -4084,8 +4084,14 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             }
 
             const defEl = document.getElementById("dict-definition");
-            defEl.dir = targetObj.dir;
-            defEl.textContent = data.definition || "";
+            // fast phase has no "definition" (it loads with the details), so show plain_meaning (same fast answer, no extra prompt) until then
+            const defText = String(data.definition || "").trim();
+            const defShown = defText || String(data.plain_meaning || "").trim();
+            const defRtl = defText ? targetObj.dir === "rtl" : /[\u0600-\u06FF]/.test(defShown);
+            defEl.dir = defRtl ? "rtl" : "ltr";
+            defEl.dataset.speakLang = defText ? "" : (defRtl ? "ar" : "en-US");
+            defEl.textContent = defShown;
+            document.getElementById("dict-def-card").classList.toggle("hidden", !defShown);
 
             const examplesContainer = document.getElementById("dict-examples");
             examplesContainer.innerHTML = "";
