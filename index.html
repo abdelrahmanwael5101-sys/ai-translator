@@ -786,6 +786,7 @@
   "stageAuto": "فهم السياق والترجمة التلقائية...",
   "stageManual": "تحليل صياغة الكلام وتجهيز الترجمة الطبيعية...",
   "submitBtn": "ترجم وحلل",
+  "retranslateBtn": "ترجمة تانية",
   "autoHint": "الترجمة التلقائية مفعّلة عند التوقف عن الكتابة · اضغط الزر لعرض التحليل المتدرج",
   "shortcuts": "اختصارات:",
   "shortcutTranslate": "للترجمة",
@@ -915,6 +916,7 @@
   "stageAuto": "Understanding context and auto-translating...",
   "stageManual": "Analyzing the phrasing and preparing a natural translation...",
   "submitBtn": "Translate & analyze",
+  "retranslateBtn": "Translate again",
   "autoHint": "Auto-translate runs when you stop typing · press the button for the staged analysis",
   "shortcuts": "Shortcuts:",
   "shortcutTranslate": "to translate",
@@ -2668,7 +2670,7 @@ function showDidYouMean(kind, items) {
                 const body = document.createElement("button"); body.type="button"; body.className="min-w-0 flex-1 text-right";
                 const a=document.createElement("span"); a.className="block text-xs font-bold text-slate-700 truncate"; a.textContent=item.input;
                 const b=document.createElement("span"); b.className="block text-xs text-slate-500 truncate mt-1"; b.textContent=item.translation;
-                body.append(a,b); body.onclick=()=>{ document.getElementById("box1-text").value=item.input; onBoxInput(1, false); document.getElementById("box2-text").value=item.translation; onBoxInput(2, false); state.activeInputBox=1; };
+                body.append(a,b); body.onclick=()=>{ document.getElementById("box1-text").value=item.input; onBoxInput(1, false); document.getElementById("box2-text").value=item.translation; onBoxInput(2, false); state.activeInputBox=1; state.lastTypedBox=1; };
                 const copy=document.createElement("button"); copy.type="button"; copy.className="text-xs text-blue-600 px-2"; copy.textContent=t("copy"); copy.onclick=()=>navigator.clipboard?.writeText(item.translation);
                 row.append(body,copy); list.appendChild(row);
             });
@@ -3081,11 +3083,15 @@ function showDidYouMean(kind, items) {
             if (trimmed.length > 0) {
                 const detected = detectLanguageFromText(trimmed);
                 updateDetectedDisplay(boxNum, detected);
-                scheduleAutoTranslate(boxNum);
             } else {
                 resetDetectedDisplay(boxNum);
                 textarea.dir = getLangObj(boxState.selectedLang).dir;
             }
+            // translate again from the box the user last typed in (not the box whose dropdown changed)
+            const typedBox = state.lastTypedBox || 1;
+            const srcBoxNum = document.getElementById(`box${typedBox}-text`).value.trim() ? typedBox : (trimmed.length > 0 ? boxNum : 0);
+            if (srcBoxNum) scheduleAutoTranslate(srcBoxNum);
+            setSubmitLabel(false);
         }
 
         function guessLatinLanguage(cleanText) {
@@ -3142,6 +3148,7 @@ function showDidYouMean(kind, items) {
             if (activeRequestSignature || activeControllers.length) cancelActiveTranslation(false);
             clearTimeout(autoTranslateTimer);
             state.activeInputBox = boxNum;
+            if (shouldAutoTranslate) { state.lastTypedBox = boxNum; setSubmitLabel(false); }
             const textarea = document.getElementById(`box${boxNum}-text`);
             const clearBtn = document.getElementById(`box${boxNum}-clear-btn`);
             const charCount = document.getElementById(`box${boxNum}-char-count`);
@@ -3173,6 +3180,7 @@ function showDidYouMean(kind, items) {
                 resetDetectedDisplay(boxNum);
                 lastPreparedPayload = null;
                 lastRenderedSignature = "";
+                setSubmitLabel(false);
                 document.getElementById("dictionary-section").classList.add("hidden");
                 document.getElementById("idiom-section").classList.add("hidden");
                 hideAlert();
@@ -3234,6 +3242,8 @@ function showDidYouMean(kind, items) {
             document.getElementById("box2-char-count") && (document.getElementById("box2-char-count").textContent = `${t2.value.length} / 2000`);
             document.getElementById("box1-clear-btn").classList.toggle("hidden", t1.value.trim().length === 0);
             document.getElementById("box2-clear-btn").classList.toggle("hidden", t2.value.trim().length === 0);
+            state.lastTypedBox = 1;
+            setSubmitLabel(false);
             if (t1.value.trim()) scheduleAutoTranslate(1);
         }
 
@@ -3656,6 +3666,14 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
 
         function togglePerformance() { document.getElementById("performance-panel")?.classList.toggle("hidden"); }
 
+        // main button label: "ترجم وحلل" normally, "ترجمة تانية" when the shown result is for the same text
+        function setSubmitLabel(isRe) {
+            const sp = document.querySelector("#submit-btn span[data-i18n]");
+            if (!sp) return;
+            const key = isRe ? "retranslateBtn" : "submitBtn";
+            if (sp.getAttribute("data-i18n") !== key) { sp.setAttribute("data-i18n", key); sp.textContent = t(key); }
+        }
+
         async function executeTranslation(options = {}) {
             const manualTrigger = options.manualTrigger !== false;
             const autoTriggered = Boolean(options.autoTriggered);
@@ -3684,13 +3702,15 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             const signature = cacheKey(inputText, effectiveSrcLang, effectiveTgtLang);
             const cacheId = signature + "::token-opt-v5-msa-pv::" + (localStorage.getItem("smart_trans_tone") || "auto");
             currentCacheId = cacheId;
+            // main button / Ctrl+Enter with the same text and languages already shown = fresh re-roll
+            const reroll = Boolean(options.fresh) || (manualTrigger && !autoTriggered && lastRenderedSignature === signature);
 
             if (activeRequestSignature === signature && activeControllers.length) {
                 if (manualTrigger) setLoadingStage(t("loadingPrep"));
                 return;
             }
 
-            if (lastPreparedPayload && lastPreparedPayload.signature === signature) {
+            if (!reroll && lastPreparedPayload && lastPreparedPayload.signature === signature) {
                 const tgtBox = document.getElementById(`box${tgtNum}-text`);
                 if (tgtBox && !tgtBox.value.trim() && lastPreparedPayload.data.translation) {
                     tgtBox.value = lastPreparedPayload.data.translation;
@@ -3698,6 +3718,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
                 if (manualTrigger || lastRenderedSignature !== signature) {
                     renderResults(lastPreparedPayload.data, inputText, effectiveSrcLang, effectiveTgtLang, tgtNum, { animateStagger: true });
                     lastRenderedSignature = signature;
+                    setSubmitLabel(true);
                 }
                 return;
             }
@@ -3714,8 +3735,8 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             document.getElementById("diagnostic-box").classList.add("hidden");
             hideDidYouMean();
 
-          let cached = await getCachedTranslation(cacheId);
-            if (!cached) cached = await getPrebuiltTranslation(inputText, effectiveSrcLang, effectiveTgtLang, !options.skipSuggest);
+          let cached = reroll ? null : await getCachedTranslation(cacheId);
+            if (!cached && !reroll) cached = await getPrebuiltTranslation(inputText, effectiveSrcLang, effectiveTgtLang, !options.skipSuggest);
             if (requestId !== activeTranslationId) return;
             let dym = null;
             if (cached && (cached.choices || cached.suggest)) { dym = cached; cached = null; }
@@ -3734,7 +3755,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
                 lastPreparedPayload = { signature, data: cached.data };
                 const shouldRevealSection = manualTrigger || autoTriggered || lastRenderedSignature === signature;
                 renderResults(cached.data, inputText, effectiveSrcLang, effectiveTgtLang, tgtNum, { animateStagger: shouldRevealSection });
-                if (shouldRevealSection) lastRenderedSignature = signature;
+                if (shouldRevealSection) { lastRenderedSignature = signature; setSubmitLabel(true); }
                 return;
             }
 
@@ -3762,7 +3783,8 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             const knowledgeMs = performance.now() - knowledgeStart;
             if (requestId !== activeTranslationId) return;
 
-            const prompt = buildUnifiedPrompt(inputText, effectiveSrcLang, effectiveTgtLang, knowledgeContext, lexicalHints, "fast");
+            let prompt = buildUnifiedPrompt(inputText, effectiveSrcLang, effectiveTgtLang, knowledgeContext, lexicalHints, "fast");
+            if (reroll) prompt += "\n#" + Math.random().toString(36).slice(2, 8); // fresh answer: skips shared caches (re-roll only)
             const controller = new AbortController();
             activeControllers = [controller];
             const route = chooseModelRoute(inputText, effectiveSrcLang, effectiveTgtLang);
@@ -3837,7 +3859,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
                 setLoading(false);
                 const shouldRevealSection = manualTrigger || autoTriggered || lastRenderedSignature === signature;
                 renderResults(winner.data, inputText, effectiveSrcLang, effectiveTgtLang, tgtNum, { animateStagger: shouldRevealSection && !progressiveState.shown, keepDetails: progressiveState.shown, reveal: progressiveState.shown });
-                if (shouldRevealSection) lastRenderedSignature = signature;
+                if (shouldRevealSection) { lastRenderedSignature = signature; setSubmitLabel(true); }
             } catch (err) {
                 if (requestId !== activeTranslationId) return;
                 activeControllers = [];
@@ -3880,7 +3902,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             sentenceWrap.className = "flex items-start gap-2.5 flex-1";
             sentenceWrap.innerHTML = `
                 <span class="w-6 h-6 rounded-full ${badgeColorClass} text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 font-en">${idx + 1}</span>
-                <p dir="${targetDir}" class="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed break-words">${escapeHTML(ex.sentence || "")}</p>
+                <p dir="${ex._rtl === undefined ? targetDir : (ex._rtl ? "rtl" : "ltr")}" class="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed break-words">${escapeHTML(ex.sentence || "")}</p>
             `;
 
             const speakExBtn = document.createElement("button");
@@ -3888,7 +3910,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
             speakExBtn.className = "p-1.5 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200 shrink-0 transition-all active:scale-90";
             speakExBtn.title = t("listenSentence");
             speakExBtn.innerHTML = `<i data-lucide="volume-2" class="w-3.5 h-3.5"></i>`;
-            speakExBtn.onclick = () => speakText(ex.sentence || "", effectiveTgtLang, speakExBtn);
+            speakExBtn.onclick = () => speakText(ex.sentence || "", ex._rtl === false ? "en-US" : effectiveTgtLang, speakExBtn);
 
             topRow.appendChild(sentenceWrap);
             topRow.appendChild(speakExBtn);
@@ -4089,7 +4111,7 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
 
                 const idiomExamplesContainer = document.getElementById("idiom-examples");
                 idiomExamplesContainer.innerHTML = "";
-                const idiomExList = Array.isArray(idiomData.examples) ? idiomData.examples.slice(0, 2) : [];
+                const idiomExList = (Array.isArray(idiomData.examples) ? idiomData.examples : []).map(e => typeof e === "string" ? { sentence: e, translation: "", _rtl: /[\u0600-\u06FF]/.test(e) } : e).filter(e => e && String(e.sentence || "").trim()).slice(0, 2);
                 idiomExList.forEach((ex, idx) => {
                     idiomExamplesContainer.appendChild(createExampleCard(ex, idx, targetObj.dir, effectiveTgtLang, isEnToEn, "bg-indigo-600"));
                 });
@@ -4528,4 +4550,5 @@ ${extras ? extras + "\n" : ""}SOURCE: ${JSON.stringify(text)}`;
     </script>
 </body>
 </html>
+
 
